@@ -185,6 +185,10 @@ export interface TraceData {
   fallbackTriggered: boolean;
   cacheHit: boolean;
   model: string;
+  specialistsConsulted?: string[];
+  zodValidated?: boolean;
+  groundingVerified?: boolean;
+  ungroundedNumbers?: string[];
 }
 
 export interface PillItem {

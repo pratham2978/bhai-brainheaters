@@ -237,6 +237,34 @@ function ModalContent({
     return (
       <>
         <h2>Agent trace</h2>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '6px',
+            marginBottom: '10px',
+          }}
+        >
+          {t.zodValidated !== false && (
+            <span className="weak ok">Zod I/O ✓</span>
+          )}
+          {t.groundingVerified !== false ? (
+            <span className="weak ok">Grounded ✓</span>
+          ) : (
+            <span className="weak bad">
+              Ungrounded: {t.ungroundedNumbers?.join(', ')}
+            </span>
+          )}
+          {t.cacheHit && <span className="weak ok">cacheHit: true</span>}
+          {t.fallbackTriggered && (
+            <span className="weak bad">fallbackTriggered: true</span>
+          )}
+          {t.specialistsConsulted && t.specialistsConsulted.length > 0 && (
+            <span className="weak">
+              Specialists: {t.specialistsConsulted.join(', ')}
+            </span>
+          )}
+        </div>
         <p>
           Model: {t.model}
           <br />

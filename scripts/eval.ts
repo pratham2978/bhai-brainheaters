@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
+import { clearResponseCache } from '@/lib/agent/cache';
 import { runBhaiOrchestration } from '@/lib/agent/orchestrator';
-import { resetDb } from '@/lib/agent/store';
+import {
+  consultKabir,
+  consultLilic,
+  consultUzi,
+} from '@/lib/agent/specialists';
+import { readDb, resetDb } from '@/lib/agent/store';
+import {
+  get_agent_artifacts,
+  get_student_progress,
+  get_study_plan,
+  get_weak_topics,
+  mutate_study_plan_or_recommend_action,
+} from '@/lib/agent/tools';
 import type { PersonaId } from '@/types/bhai';
 
 interface EvalCase {
@@ -25,7 +38,13 @@ const EVAL_CASES: EvalCase[] = [
       'get_study_plan',
       'ask_uzi',
     ],
-    mustInclude: ['42%', '18 pages left', '30%', "Banker's Algorithm", 'Deadlocks QBank'],
+    mustInclude: [
+      '42%',
+      '18 pages left',
+      '30%',
+      "Banker's Algorithm",
+      'Deadlocks QBank',
+    ],
     mustNotInclude: ['AVL Rotations', 'Dynamic Programming'],
   },
   {
@@ -92,10 +111,71 @@ const EVAL_CASES: EvalCase[] = [
   },
 ];
 
-async function main() {
-  await resetDb();
-  let passed = 0;
+async function verifyZodContracts(): Promise<void> {
+  await assert.rejects(
+    () =>
+      get_student_progress({
+        studentId: 'unknown' as PersonaId,
+      }),
+    'Invalid studentId must be rejected by Zod',
+  );
 
+  await assert.rejects(
+    () =>
+      get_study_plan({
+        studentId: 'rohan',
+        range: 'month' as 'today',
+      }),
+    'Invalid study plan range must be rejected by Zod',
+  );
+
+  const prog = await get_student_progress({ studentId: 'rohan', subject: 'OS' });
+  assert.equal(prog.subjects[0]?.materials[0]?.pct, 42);
+
+  const weak = await get_weak_topics({ studentId: 'rohan', subject: 'OS' });
+  assert.equal(weak.weakest[0]?.module, 'M3: Deadlocks');
+
+  const art = await get_agent_artifacts({ studentId: 'rohan', subject: 'OS' });
+  assert.equal(art.pluto[0]?.title, "Banker's Algorithm");
+
+  const plan = await get_study_plan({ studentId: 'rohan', range: '3days' });
+  assert.equal(plan.overdue.length, 1);
+
+  const mutation = await mutate_study_plan_or_recommend_action({
+    studentId: 'rohan',
+    mode: 'persist',
+    action: {
+      type: 'SCHEDULE_REVISION',
+      label: 'Add 3-Day OS ATKT Recovery Plan',
+      sub: 'OS',
+    },
+  });
+  assert.equal(mutation.persisted, true);
+  assert.equal(mutation.addedTasks.length, 3);
+
+  const reloaded = await readDb();
+  assert.ok(
+    reloaded.rohan.plan.length === 5,
+    'Persisted plan mutation must survive re-read from store',
+  );
+
+  const uzi = await consultUzi('arjun');
+  assert.equal(uzi.specialist, 'Uzi');
+  const kabir = await consultKabir('arjun', 'AOA', false);
+  assert.equal(kabir.specialist, 'Kabir');
+  const lilic = await consultLilic('rohan', 'OS');
+  assert.equal(lilic.specialist, 'Lilic');
+
+  console.log('PASS  Zod I/O contracts, store persistence, and specialist schemas verified');
+}
+
+async function main() {
+  const runLive = process.argv.includes('--live');
+  await resetDb();
+  await verifyZodContracts();
+  await resetDb();
+
+  let passed = 0;
   for (const tc of EVAL_CASES) {
     const result = await runBhaiOrchestration({
       studentId: tc.studentId,
@@ -128,6 +208,12 @@ async function main() {
       );
     }
 
+    assert.equal(
+      result.trace.groundingVerified,
+      true,
+      `[${tc.name}] Expected groundingVerified=true`,
+    );
+
     if (tc.simulateFallback) {
       assert.equal(
         result.trace.fallbackTriggered,
@@ -142,7 +228,7 @@ async function main() {
     );
   }
 
-  // Test short-TTL cache hit on repeat query at the current DB version
+  // Test short-TTL cache hit on repeat telemetry query
   await runBhaiOrchestration({
     studentId: 'rohan',
     query: 'Where am I weak right now and what should I fix first?',
@@ -155,12 +241,43 @@ async function main() {
     skipToolDelay: true,
     skipExternalLlm: true,
   });
-  assert.equal(cachedRepeat.trace.cacheHit, true, 'Expected cacheHit=true on repeat query');
+  assert.equal(
+    cachedRepeat.trace.cacheHit,
+    true,
+    'Expected cacheHit=true on repeat query',
+  );
   console.log('PASS  Short-TTL cache hit verified (cacheHit=true)');
 
-  // Reset DB back to clean seed after eval
+  if (runLive) {
+    await resetDb();
+    clearResponseCache();
+    const liveRes = await runBhaiOrchestration({
+      studentId: 'rohan',
+      query: 'How can I clear my ATKT in Operating Systems?',
+      skipToolDelay: true,
+    });
+    assert.equal(
+      liveRes.trace.cacheHit,
+      false,
+      'Live LLM eval must bypass cache',
+    );
+    assert.ok(
+      liveRes.trace.toolsCalled.length >= 2,
+      `Live LLM should invoke multiple tools, got ${liveRes.trace.toolsCalled.length}`,
+    );
+    assert.ok(
+      liveRes.trace.groundingVerified,
+      `Live LLM output cited ungrounded numbers: ${liveRes.trace.ungroundedNumbers?.join(', ')}`,
+    );
+    console.log(
+      `PASS  Live LLM eval (${liveRes.trace.model}) | tools=[${liveRes.trace.toolsCalled.map((t) => t.name).join(', ')}] | latency=${liveRes.trace.totalLatencyMs}ms`,
+    );
+  }
+
   await resetDb();
-  console.log(`\nAll ${passed}/${EVAL_CASES.length} prompt evals + cache assertion passed!`);
+  console.log(
+    `\nAll ${passed}/${EVAL_CASES.length} prompt evals + Zod contracts + cache assertion passed!`,
+  );
 }
 
 main().catch((err) => {
