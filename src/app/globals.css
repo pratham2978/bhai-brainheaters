@@ -518,6 +518,19 @@ form#form {
   animation: nudge 2.5s infinite;
 }
 
+#mic.listening {
+  background: var(--rani);
+  border-color: var(--rani);
+  color: #fff;
+  animation: throb 1s infinite;
+}
+
+@keyframes throb {
+  50% {
+    box-shadow: 0 0 14px #c92a2aaa;
+  }
+}
+
 @keyframes nudge {
   0%,
   80%,
@@ -817,6 +830,7 @@ dialog {
   margin: auto;
   width: min(580px, 94vw);
   max-height: 86vh;
+  overflow-y: auto;
   border: 1px solid #ffffff33;
   border-radius: 18px;
   background: var(--paper);
@@ -833,17 +847,25 @@ dialog::backdrop {
   background: #191b2099;
 }
 
-dialog.drawer {
-  margin: 0 0 0 auto;
+dialog.drawer,
+dialog.drawer[open] {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(580px, 94vw);
+  max-width: 100vw;
   height: 100vh;
   max-height: 100vh;
   border-radius: 18px 0 0 18px;
-  animation: slidein 0.35s;
+  animation: slidein 0.25s ease-out forwards;
 }
 
 @keyframes slidein {
   from {
-    translate: 100% 0;
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
   }
 }
 

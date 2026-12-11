@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { showToast } from '@/lib/effects';
 import type { ActionCard, ChatMessage, PersonaId, TraceData } from '@/types/bhai';
 
 interface ChatPanelProps {
@@ -18,9 +19,12 @@ interface ChatPanelProps {
 
 interface SpeechRecognitionInstance {
   lang: string;
+  interimResults: boolean;
   onresult: ((ev: { results: { [index: number]: { [index: number]: { transcript: string } } } }) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
   start: () => void;
+  stop: () => void;
 }
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionInstance;
@@ -39,7 +43,12 @@ export function ChatPanel({
 }: ChatPanelProps) {
   const [query, setQuery] = useState('');
   const [placeholder, setPlaceholder] = useState('Bol bhai, kya scene hai?');
+  const [micState, setMicState] = useState<'idle' | 'listening' | 'transcribing'>('idle');
   const chatRef = useRef<HTMLDivElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
 
   const micSupported = useSyncExternalStore(
     () => () => {},
@@ -48,7 +57,13 @@ export function ChatPanel({
         SpeechRecognition?: SpeechRecognitionCtor;
         webkitSpeechRecognition?: SpeechRecognitionCtor;
       };
-      return Boolean(win.SpeechRecognition || win.webkitSpeechRecognition);
+      const hasMediaRecorder =
+        typeof MediaRecorder !== 'undefined' &&
+        Boolean(navigator.mediaDevices?.getUserMedia);
+      const hasSpeechApi = Boolean(
+        win.SpeechRecognition || win.webkitSpeechRecognition,
+      );
+      return hasMediaRecorder || hasSpeechApi;
     },
     () => false,
   );
@@ -59,21 +74,153 @@ export function ChatPanel({
     }
   }, [messages]);
 
-  const handleMic = () => {
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.stop();
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      recognitionRef.current?.stop();
+    };
+  }, []);
+
+  const startWebSpeechFallback = () => {
     const win = window as unknown as {
       SpeechRecognition?: SpeechRecognitionCtor;
       webkitSpeechRecognition?: SpeechRecognitionCtor;
     };
     const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SR) return;
+    if (!SR) {
+      setMicState('idle');
+      setPlaceholder('Mic nahi chala, type karo');
+      showToast('Browser mic support nahi hai, type karo');
+      return;
+    }
+
     const r = new SR();
+    recognitionRef.current = r;
     r.lang = 'en-IN';
+    r.interimResults = true;
+    setMicState('listening');
+    setPlaceholder('Sun raha hoon... bol bhai');
+
     r.onresult = (e) => {
-      const transcript = e.results[0]?.[0]?.transcript;
+      const result = e.results[0];
+      const transcript = result?.[0]?.transcript;
       if (transcript) setQuery(transcript);
     };
-    r.onerror = () => setPlaceholder('Mic nahi chala, type karo');
+    r.onerror = (ev) => {
+      setMicState('idle');
+      setPlaceholder('Mic nahi chala, type karo');
+      showToast(`Mic error (${ev.error ?? 'blocked'}). Type karke bhej!`);
+    };
+    r.onend = () => {
+      recognitionRef.current = null;
+      setMicState('idle');
+      setPlaceholder('Bol bhai, kya scene hai?');
+    };
     r.start();
+  };
+
+  const handleMic = async () => {
+    if (micState === 'transcribing') return;
+
+    // Stop active recording / listening on second click
+    if (micState === 'listening') {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      }
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+      }
+      return;
+    }
+
+    const hasMedia =
+      typeof MediaRecorder !== 'undefined' &&
+      Boolean(navigator.mediaDevices?.getUserMedia);
+
+    if (!hasMedia) {
+      startWebSpeechFallback();
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : undefined;
+      const recorder = new MediaRecorder(
+        stream,
+        mimeType ? { mimeType } : undefined,
+      );
+      recorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        recorderRef.current = null;
+
+        const blob = new Blob(chunksRef.current, {
+          type: mimeType || 'audio/webm',
+        });
+        chunksRef.current = [];
+
+        if (blob.size < 400) {
+          setMicState('idle');
+          setPlaceholder('Bol bhai, kya scene hai?');
+          showToast('Awaz record nahi hui, phir bol');
+          return;
+        }
+
+        setMicState('transcribing');
+        setPlaceholder('Awaz samajh raha hoon...');
+
+        try {
+          const form = new FormData();
+          form.append('file', blob, 'voice.webm');
+          const res = await fetch('/api/transcribe', {
+            method: 'POST',
+            body: form,
+          });
+          if (res.status === 503) {
+            // No server Whisper key configured — fall back to browser speech API
+            setPlaceholder('Bol bhai, kya scene hai?');
+            startWebSpeechFallback();
+            return;
+          }
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          const data = (await res.json()) as { text?: string };
+          if (data.text) {
+            setQuery((prev) => (prev ? `${prev} ${data.text}` : data.text!));
+            showToast('Voice captured!');
+          } else {
+            showToast('Kuch sunai nahi diya, phir try kar');
+          }
+        } catch {
+          showToast('Voice transcribe fail hua, type karo');
+        } finally {
+          setMicState('idle');
+          setPlaceholder('Bol bhai, kya scene hai?');
+        }
+      };
+
+      recorder.start();
+      setMicState('listening');
+      setPlaceholder('Sun raha hoon... (click ⏹ to stop)');
+    } catch {
+      // Permission denied or mic unavailable -> try Web Speech or notify user
+      showToast('Mic permission allow karo browser mein');
+      setPlaceholder('Mic permission blocked, type karo');
+      setMicState('idle');
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -165,12 +312,21 @@ export function ChatPanel({
         {micSupported && (
           <button
             type="button"
-            className="chunk"
+            className={`chunk${micState === 'listening' ? ' listening' : ''}`}
             id="mic"
-            title="Bol ke poochho"
-            onClick={handleMic}
+            title={
+              micState === 'listening'
+                ? 'Stop recording'
+                : 'Bol ke poochho (Groq Whisper)'
+            }
+            disabled={busy || micState === 'transcribing'}
+            onClick={() => void handleMic()}
           >
-            🎤
+            {micState === 'listening'
+              ? '⏹'
+              : micState === 'transcribing'
+                ? '⏳'
+                : '🎤'}
           </button>
         )}
         <input

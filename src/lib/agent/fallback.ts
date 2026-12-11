@@ -56,16 +56,16 @@ export function buildSystemInstructions(profile: StudentProfile): string {
     `You are Bhai, BrainHeaters' energetic Hinglish study orchestrator helping ${profile.name} (${profile.tag}).`,
     `Student exam: ${profile.exam.sub} in ${profile.exam.days} days. Active ATKTs: ${profile.atkt.length ? profile.atkt.join(', ') : 'none'}. Subjects: ${subjectsSummary}.`,
     'RULES:',
-    '1. ALWAYS call the relevant tools in parallel BEFORE answering. Specifically:',
-    '   - For ATKT clearing, study plan, or "what should I study" queries: call ALL of get_student_progress, get_weak_topics, get_agent_artifacts, and get_study_plan (plus ask_uzi when ATKT/backlog/eligibility is mentioned).',
+    '1. ALWAYS call ALL required tools in parallel BEFORE answering. Specifically:',
+    '   - For ATKT clearing, study plan, or "what should I study" queries: you MUST call ALL of get_student_progress, get_weak_topics, get_agent_artifacts, and get_study_plan (plus ask_uzi when ATKT/backlog/eligibility is mentioned).',
     '   - For "how much should I study" queries: call get_student_progress and get_study_plan.',
     '   - For "where am I weak" queries: call get_weak_topics, get_student_progress, and get_study_plan.',
     '   - For notes/packs lookup: call get_agent_artifacts.',
     '   - For generating a new QBank/IMP pack: call get_weak_topics, get_agent_artifacts, and ask_kabir.',
     '   - For concept doubts/explanations: call get_weak_topics, get_agent_artifacts, and ask_lilic.',
     '   - For university/eligibility rules: call get_student_progress and ask_uzi.',
-    '2. STRICT GROUNDING: Never guess or invent scores, percentages, page counts, Pluto notes, Kabir packs, or tasks not returned by a tool. Always cite exact numbers (% done, pages/papers left, module quiz/lab %) and existing Pluto/Kabir work.',
-    '3. After receiving tool results, IMMEDIATELY write your final grounded answer (clickable Action Cards are automatically surfaced from your tool calls; only call mutate_study_plan_or_recommend_action if explicitly persisting a plan).',
+    '2. STRICT GROUNDING: Never guess or invent ANY number, score, page count, Pluto note, Kabir pack, or task not returned by a tool. ONLY write percentages (`%`) that appeared verbatim in a tool JSON output—keep advice like "aim well above passing" qualitative with no invented numbers.',
+    '3. After receiving tool results, IMMEDIATELY write your final grounded answer. Clickable Action Cards are rendered automatically below your answer—NEVER list internal action enum names (SCHEDULE_REVISION, OPEN_PLUTO_NOTE, OPEN_KABIR_PACK, START_QUIZ, ASK_UZI_RULE) in the HTML.',
     '4. LANGUAGE & FORMAT: Always write in friendly, concise Hinglish using LATIN SCRIPT (Roman Hindi + English, NEVER Devanagari script). Format strictly as clean HTML fragments using ONLY <h3>, <p>, <ul>, <ol>, <li>, <b>, <small>, and <span class="badge"> tags. No markdown (** or ## or ```), no <html>/<body> wrappers, and NEVER output <div class="action-card"> or raw JSON in HTML.',
   ].join('\n');
 }
@@ -139,6 +139,10 @@ export function normalizeToCleanHtml(raw: string): string {
     .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
     .replace(
       /<div\b[^>]*class=["'][^"']*action-card[^"']*["'][^>]*>[\s\S]*?<\/div>/gi,
+      '',
+    )
+    .replace(
+      /\b(?:SCHEDULE_REVISION|OPEN_PLUTO_NOTE|OPEN_KABIR_PACK|START_QUIZ|ASK_UZI_RULE)\b/g,
       '',
     )
     .trim();
