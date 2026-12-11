@@ -1,36 +1,55 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Bhai: The Agentic Study Orchestrator
 
-## Getting Started
+**Bhai** is BrainHeaters' agentic study orchestrator built with **Next.js (App Router)**, **strict TypeScript**, **Tailwind CSS**, and **Zod**. It connects isolated student telemetry (study material completion, quiz/lab scores, study planner) with specialist AI agents (**Pluto** for notes, **Kabir** for QBanks/PYQs, **Lilic** for doubts, **Uzi** for university/ATKT rules), streams grounded responses via SSE, and updates persisted student plans through interactive Action Cards.
 
-First, run the development server:
+---
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["Client UI (BhaiApp.tsx + 3D Stage)"] -->|POST /api/bhai SSE| API["app/api/bhai/route.ts"]
+    UI -->|GET / PATCH / POST /api/student| ST["app/api/student/route.ts"]
+    API --> Cache["Short-TTL Cache (60s)"]
+    API --> Orch["lib/agent/orchestrator.ts"]
+    Orch --> Tools["lib/agent/tools.ts (Zod I/O)"]
+    Orch --> Spec["lib/agent/specialists.ts (Uzi, Kabir, Lilic)"]
+    Orch --> LLM["lib/agent/llm.ts (Timeout + Primary/Fallback)"]
+    Tools --> Store["lib/agent/store.ts (.data/db.json)"]
+    ST --> Store
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### Key Directories
+- `src/lib/agent/` — Zod schemas (`schemas.ts`), persistent JSON store (`store.ts`), 5 Zod-validated tools (`tools.ts`), specialist delegation (`specialists.ts`), 60s TTL cache (`cache.ts`), timeout/fallback LLM wrapper (`llm.ts`), and server orchestrator (`orchestrator.ts`).
+- `src/app/api/bhai/route.ts` — Streaming SSE endpoint emitting live tool pills, 3D orb focus events, streamed HTML deltas, validated Action Cards, and per-turn `TraceData`.
+- `src/app/api/student/route.ts` — REST endpoint (`GET`/`PATCH`/`POST`) persisting study-plan mutations, task completions, quiz scores, XP, and dataset resets in `.data/db.json`.
+- `src/components/` — 2-column workspace (`BhaiApp.tsx`, `Header.tsx`, `AgentStage3D.tsx`, `ChatPanel.tsx`, `SidePanel.tsx`, `ModalDialog.tsx`).
+- `scripts/eval.ts` — 8-prompt automated eval verifying tool routing, grounding, zero hallucinations, fallback behavior, and cache hits.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+---
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## < 3 Minute Setup
 
-## Learn More
+```bash
+npm install
+cp .env.example .env.local   # Optional: works out-of-the-box without API keys
+npm run dev
+```
 
-To learn more about Next.js, take a look at the following resources:
+Open **http://localhost:3000** (or the port printed by Next.js).
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### Seeded Personas (1-Click Switcher in Header)
+1. **Rohan** (`Sem 5, OS ATKT`) — Exam in 4 days, 42% OS BH Notes read (18 pages left), 30% in Deadlocks, saved Pluto note (*Banker's Algorithm*), Kabir *Deadlocks QBank*, and 1 overdue task.
+2. **Priya** (`Sem 3, exam week`) — DS exam in 2 days, 11-day streak, weak in *M4: Graphs* (38%) and *DBMS Normalization* (47%).
+3. **Arjun** (`Sem 4, 2 ATKTs`) — Active ATKTs in AOA & Maths IV, 22% in Dynamic Programming.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+---
 
-## Deploy on Vercel
+## Verification & Eval Commands
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+npx tsc --noEmit   # Strict TypeScript check
+npm run lint       # ESLint check
+npm run eval       # Runs 8-prompt tool-calling & grounding evaluation
+npm run build      # Production build
+```

@@ -6,7 +6,8 @@ import { ChatPanel } from '@/components/ChatPanel';
 import { Header } from '@/components/Header';
 import { ModalDialog } from '@/components/ModalDialog';
 import { SidePanel } from '@/components/SidePanel';
-import { AGENT_ORBS, SEED, STORAGE_KEY, TOOL_LABELS } from '@/data/seed';
+import { AGENT_ORBS, SEED } from '@/data/seed';
+import type { BhaiStreamEvent } from '@/lib/agent/orchestrator';
 import {
   burst,
   confetti,
@@ -18,12 +19,8 @@ import {
 import {
   buildIcsContent,
   cloneDeep,
-  composeAnswer,
   getExamSubject,
   getLevel,
-  getWeakTopics,
-  routeQuery,
-  runTool,
 } from '@/lib/orchestrator';
 import type {
   ActionCard,
@@ -32,20 +29,12 @@ import type {
   OrbState,
   PersonaId,
   PillItem,
+  PlanTask,
   StudentDatabase,
-  ToolCallTrace,
-  ToolOutputs,
-  TraceData,
 } from '@/types/bhai';
 
+const PERSONA_STORAGE_KEY = 'bhai-active-persona';
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-interface CacheEntry {
-  html: string;
-  cards: ActionCard[];
-  tools: ToolCallTrace[];
-  at: number;
-}
 
 function makeHelloMessage(db: StudentDatabase, id: PersonaId): ChatMessage {
   const p = db[id];
@@ -61,7 +50,6 @@ function makeHelloMessage(db: StudentDatabase, id: PersonaId): ChatMessage {
 export function BhaiApp() {
   const [db, setDb] = useState<StudentDatabase>(() => cloneDeep(SEED));
   const [pid, setPid] = useState<PersonaId>('rohan');
-  const [ver, setVer] = useState(0);
   const [busy, setBusy] = useState(false);
   const [freshTaskIds, setFreshTaskIds] = useState<number[]>([]);
   const [failPrimary, setFailPrimary] = useState(false);
@@ -90,50 +78,67 @@ export function BhaiApp() {
   // Refs for async orchestration
   const dbRef = useRef(db);
   const pidRef = useRef(pid);
-  const verRef = useRef(ver);
   const busyRef = useRef(busy);
   const failRef = useRef(failPrimary);
   const fullViewRef = useRef(fullView);
   const touringRef = useRef(false);
-  const cacheRef = useRef<Map<string, CacheEntry>>(new Map());
 
   useEffect(() => {
     dbRef.current = db;
     pidRef.current = pid;
-    verRef.current = ver;
     busyRef.current = busy;
     failRef.current = failPrimary;
     fullViewRef.current = fullView;
-  }, [db, pid, ver, busy, failPrimary, fullView]);
+  }, [db, pid, busy, failPrimary, fullView]);
 
-  // Hydrate from localStorage on mount
+  const syncServerDb = useCallback(async (updateGreetings = false) => {
+    try {
+      const res = await fetch('/api/student', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { db?: StudentDatabase };
+      if (!data.db) return;
+      setDb(data.db);
+      if (updateGreetings) {
+        const loadedDb = data.db;
+        setChats((prev) => ({
+          rohan:
+            prev.rohan.length <= 1
+              ? [makeHelloMessage(loadedDb, 'rohan')]
+              : prev.rohan,
+          priya:
+            prev.priya.length <= 1
+              ? [makeHelloMessage(loadedDb, 'priya')]
+              : prev.priya,
+          arjun:
+            prev.arjun.length <= 1
+              ? [makeHelloMessage(loadedDb, 'arjun')]
+              : prev.arjun,
+        }));
+      }
+    } catch {
+      // Keep local seed fallback if offline
+    }
+  }, []);
+
+  // Hydrate persisted DB from backend & persona preference on mount
   useEffect(() => {
     queueMicrotask(() => {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as {
-            db?: StudentDatabase;
-            pid?: PersonaId;
-          };
-          if (parsed.db && parsed.pid && parsed.db[parsed.pid]) {
-            setDb(parsed.db);
-            setPid(parsed.pid);
-            setChats({
-              rohan: [makeHelloMessage(parsed.db, 'rohan')],
-              priya: [makeHelloMessage(parsed.db, 'priya')],
-              arjun: [makeHelloMessage(parsed.db, 'arjun')],
-            });
-          }
+        const savedPid = localStorage.getItem(
+          PERSONA_STORAGE_KEY,
+        ) as PersonaId | null;
+        if (savedPid && (savedPid === 'rohan' || savedPid === 'priya' || savedPid === 'arjun')) {
+          setPid(savedPid);
         }
       } catch {
-        // ignore invalid storage
+        // ignore storage errors
       }
+      void syncServerDb(true);
     });
 
     const introTimer = setTimeout(() => setShowIntro(false), 1900);
     return () => clearTimeout(introTimer);
-  }, []);
+  }, [syncServerDb]);
 
   // Global spark burst on .chunk click
   useEffect(() => {
@@ -163,18 +168,6 @@ export function BhaiApp() {
     return () => clearInterval(id);
   }, [focusRunning]);
 
-  const persist = useCallback((nextDb: StudentDatabase, nextPid: PersonaId) => {
-    setVer((v) => v + 1);
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ db: nextDb, pid: nextPid }),
-      );
-    } catch {
-      // ignore quota errors
-    }
-  }, []);
-
   const triggerMascot = useCallback(
     (text: string, mood: '' | 'think' | 'party' = '') => {
       setMascotMood('');
@@ -186,29 +179,11 @@ export function BhaiApp() {
     [],
   );
 
-  const addXP = useCallback(
-    (amount: number, targetId: PersonaId = pidRef.current) => {
-      setDb((prev) => {
-        const current = prev[targetId];
-        const beforeLvl = getLevel(current.xp ?? 0);
-        const nextXp = (current.xp ?? 0) + amount;
-        const afterLvl = getLevel(nextXp);
-        const nextDb: StudentDatabase = {
-          ...prev,
-          [targetId]: { ...current, xp: nextXp },
-        };
-        persist(nextDb, pidRef.current);
-        showToast(
-          afterLvl > beforeLvl
-            ? `Level up! Level ${afterLvl}`
-            : `+${amount} XP`,
-        );
-        if (afterLvl > beforeLvl) confetti();
-        return nextDb;
-      });
-    },
-    [persist],
-  );
+  const notifyXp = useCallback((awarded: number, leveledUp: boolean, newLevel: number) => {
+    if (awarded <= 0) return;
+    showToast(leveledUp ? `Level up! Level ${newLevel}` : `+${awarded} XP`);
+    if (leveledUp) confetti();
+  }, []);
 
   const lightOrbs = useCallback((toolName: string, state: OrbState) => {
     setOrbStates((prev) => {
@@ -231,49 +206,6 @@ export function BhaiApp() {
     setActiveTool(null);
   }, []);
 
-  const streamHtmlIntoMessage = useCallback(
-    async (targetPid: PersonaId, msgId: string, fullHtml: string) => {
-      const tpl = document.createElement('template');
-      tpl.innerHTML = fullHtml;
-      const container = document.createElement('div');
-
-      const updateMsg = (streaming: boolean) => {
-        const snapshot = container.innerHTML;
-        setChats((prev) => ({
-          ...prev,
-          [targetPid]: prev[targetPid].map((m) =>
-            m.id === msgId ? { ...m, html: snapshot, streaming } : m,
-          ),
-        }));
-      };
-
-      const walk = async (from: Node, to: Node) => {
-        for (const n of Array.from(from.childNodes)) {
-          if (n.nodeType === Node.TEXT_NODE) {
-            const textNode = document.createTextNode('');
-            to.appendChild(textNode);
-            const words = (n.textContent ?? '').split(/(\s+)/);
-            for (const w of words) {
-              textNode.textContent += w;
-              if (w.trim()) {
-                updateMsg(true);
-                await wait(14);
-              }
-            }
-          } else if (n.nodeType === Node.ELEMENT_NODE) {
-            const cloneEl = (n as Element).cloneNode(false);
-            to.appendChild(cloneEl);
-            await walk(n, cloneEl);
-          }
-        }
-      };
-
-      await walk(tpl.content, container);
-      updateMsg(false);
-    },
-    [],
-  );
-
   const ask = useCallback(
     async (q: string) => {
       if (busyRef.current || !q.trim()) return;
@@ -283,11 +215,7 @@ export function BhaiApp() {
       busyRef.current = true;
       darkenOrbs();
 
-      const t0 = performance.now();
       const currentId = pidRef.current;
-      const currentDb = dbRef.current;
-      const profile = currentDb[currentId];
-
       const userMsgId = `me-${Date.now()}-${Math.random()}`;
       const bhaiMsgId = `bhai-${Date.now()}-${Math.random()}`;
 
@@ -323,157 +251,116 @@ export function BhaiApp() {
         }));
       };
 
-      const route = routeQuery(q, profile);
-      const cacheKey = [currentId, q.trim().toLowerCase(), verRef.current].join(
-        '|',
-      );
-      const hit = cacheRef.current.get(cacheKey);
-
-      const trace: TraceData = {
-        toolsCalled: [],
-        totalLatencyMs: 0,
-        tokenUsage: { input: 0, output: 0 },
-        estimatedCostUsd: 0,
-        fallbackTriggered: false,
-        cacheHit: false,
-        model: 'primary-model (simulated)',
-      };
-
-      let finalHtml = '';
-      let finalCards: ActionCard[] = [];
-
-      if (hit && Date.now() - hit.at < 60000) {
-        finalHtml = hit.html;
-        finalCards = hit.cards;
-        trace.cacheHit = true;
-        trace.model = 'cache';
-        trace.toolsCalled = cloneDeep(hit.tools);
-        addOrUpdatePill({
-          id: 'cache',
-          text: 'Cache hit, same sawaal same data',
-          status: 'done',
+      try {
+        const res = await fetch('/api/bhai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            studentId: currentId,
+            query: q,
+            simulateFallback: failRef.current,
+          }),
         });
-      } else {
-        const out: ToolOutputs = {};
-        for (const name of route.tools) {
-          const args: Record<string, string | undefined> =
-            name === 'get_study_plan'
-              ? { id: currentId, range: '3days' }
-              : {
-                  id: currentId,
-                  ...(route.subject && name !== 'ask_uzi'
-                    ? { subject: route.subject }
-                    : {}),
-                };
-          const pillId = `tool-${name}`;
-          addOrUpdatePill({
-            id: pillId,
-            text: TOOL_LABELS[name],
-            status: 'run',
-          });
-          const sTime = performance.now();
-          lightOrbs(name, 'live');
-          await wait(900);
 
-          const toolRes = runTool(name, dbRef.current, currentId, route.subject);
-          (out as Record<string, unknown>)[name] = toolRes;
-          lightOrbs(name, 'used');
-          addOrUpdatePill({
-            id: pillId,
-            text: TOOL_LABELS[name],
-            status: 'done',
-          });
-
-          trace.toolsCalled.push({
-            name,
-            args,
-            latencyMs: Math.round(performance.now() - sTime),
-            output: cloneDeep(toolRes),
-          });
+        if (!res.ok || !res.body) {
+          throw new Error(`API error (${res.status})`);
         }
 
-        if (failRef.current) {
-          const failPillId = 'fallback';
-          addOrUpdatePill({
-            id: failPillId,
-            text: 'Primary model ko call kar raha hai',
-            status: 'run',
-          });
-          await wait(1500);
-          addOrUpdatePill({
-            id: failPillId,
-            text: 'Primary timeout (1.5 s), fallback model chalu',
-            status: 'warn',
-          });
-          trace.fallbackTriggered = true;
-          trace.model = 'fallback-model (simulated)';
-          await wait(300);
-        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
 
-        const composed = composeAnswer(route, out, dbRef.current[currentId]);
-        finalHtml = composed.html;
-        finalCards = composed.cards;
-
-        if (composed.newPack) {
-          const newPack = composed.newPack;
-          setDb((prev) => {
-            const target = prev[currentId];
-            if (target.packs.some((x) => x.title === newPack.title)) return prev;
-            const nextDb: StudentDatabase = {
+        const processLine = (ev: BhaiStreamEvent) => {
+          if (ev.type === 'pill') {
+            addOrUpdatePill({
+              id: ev.id,
+              text: ev.text,
+              status: ev.status,
+            });
+          } else if (ev.type === 'orb') {
+            lightOrbs(ev.tool, ev.state);
+          } else if (ev.type === 'db_dirty') {
+            void syncServerDb(false);
+          } else if (ev.type === 'delta') {
+            setChats((prev) => ({
               ...prev,
-              [currentId]: { ...target, packs: [...target.packs, newPack] },
-            };
-            persist(nextDb, pidRef.current);
-            return nextDb;
-          });
-        }
-
-        trace.tokenUsage = {
-          input: Math.ceil((q.length + JSON.stringify(out).length) / 4),
-          output: Math.ceil(finalHtml.length / 4),
+              [currentId]: prev[currentId].map((m) =>
+                m.id === bhaiMsgId
+                  ? { ...m, html: (m.html ?? '') + ev.chunk, streaming: true }
+                  : m,
+              ),
+            }));
+          } else if (ev.type === 'cards') {
+            setChats((prev) => ({
+              ...prev,
+              [currentId]: prev[currentId].map((m) =>
+                m.id === bhaiMsgId ? { ...m, cards: ev.cards } : m,
+              ),
+            }));
+          } else if (ev.type === 'trace') {
+            setChats((prev) => ({
+              ...prev,
+              [currentId]: prev[currentId].map((m) =>
+                m.id === bhaiMsgId
+                  ? { ...m, trace: ev.trace, streaming: false }
+                  : m,
+              ),
+            }));
+          } else if (ev.type === 'done') {
+            setChats((prev) => ({
+              ...prev,
+              [currentId]: prev[currentId].map((m) =>
+                m.id === bhaiMsgId ? { ...m, streaming: false } : m,
+              ),
+            }));
+          }
         };
-        trace.estimatedCostUsd = +(
-          (trace.tokenUsage.input * 0.15 + trace.tokenUsage.output * 0.6) /
-          1e6
-        ).toFixed(6);
-      }
 
-      addOrUpdatePill({
-        id: 'writing',
-        text: 'Jawab likh raha hai',
-        status: 'done',
-      });
-
-      await streamHtmlIntoMessage(currentId, bhaiMsgId, finalHtml);
-
-      trace.totalLatencyMs = Math.round(performance.now() - t0);
-      if (!trace.cacheHit) {
-        cacheRef.current.set(cacheKey, {
-          html: finalHtml,
-          cards: finalCards,
-          tools: trace.toolsCalled,
-          at: Date.now(),
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            const line = frame
+              .split('\n')
+              .find((l) => l.startsWith('data: '));
+            if (!line) continue;
+            const payload = JSON.parse(line.slice(6)) as BhaiStreamEvent;
+            processLine(payload);
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Request failed';
+        addOrUpdatePill({
+          id: 'api-err',
+          text: `Server error: ${msg}`,
+          status: 'warn',
         });
+        setChats((prev) => ({
+          ...prev,
+          [currentId]: prev[currentId].map((m) =>
+            m.id === bhaiMsgId
+              ? {
+                  ...m,
+                  html: '<p>Backend se connection toot gaya. Phir try kar.</p>',
+                  streaming: false,
+                }
+              : m,
+          ),
+        }));
+      } finally {
+        setBusy(false);
+        busyRef.current = false;
+        triggerMascot('Ye le bhai!', 'party');
       }
-
-      setChats((prev) => ({
-        ...prev,
-        [currentId]: prev[currentId].map((m) =>
-          m.id === bhaiMsgId
-            ? { ...m, cards: finalCards, trace, streaming: false }
-            : m,
-        ),
-      }));
-
-      setBusy(false);
-      busyRef.current = false;
-      triggerMascot('Ye le bhai!', 'party');
     },
-    [darkenOrbs, lightOrbs, persist, streamHtmlIntoMessage, triggerMascot],
+    [darkenOrbs, lightOrbs, syncServerDb, triggerMascot],
   );
 
   const handleAction = useCallback(
-    (card: ActionCard, ownerId: PersonaId, btnEl: HTMLElement | null) => {
+    async (card: ActionCard, ownerId: PersonaId, btnEl: HTMLElement | null) => {
       const targetProfile = dbRef.current[ownerId];
       if (ownerId !== pidRef.current) {
         setModal({
@@ -484,55 +371,50 @@ export function BhaiApp() {
       }
 
       if (card.type === 'SCHEDULE_REVISION') {
-        if (
-          targetProfile.plan.some((t) => t.block === card.sub && !t.done)
-        ) {
+        if (targetProfile.plan.some((t) => t.block === card.sub && !t.done)) {
           if (btnEl) btnEl.textContent = 'Plan pehle se added hai';
           return;
         }
 
-        const weak = getWeakTopics(dbRef.current, ownerId, card.sub).weakest;
-        const n =
-          targetProfile.exam.sub === card.sub
-            ? Math.min(3, targetProfile.exam.days)
-            : 3;
-        const titles = [
-          `${card.sub} ${weak[0]?.module ?? 'Module 1'}: theory + 10 questions`,
-          `${card.sub} ${(weak[1] ?? weak[0])?.module ?? 'Module 2'}: BH Notes`,
-          `${card.sub}: timed PYQ + VIVA IMPs`,
-        ].slice(0, n);
-
-        const now = Date.now();
-        const newTasks = titles.map((title, i) => ({
-          id: now + i,
-          title,
-          day: i,
-          sub: card.sub,
-          done: false,
-          block: card.sub,
-        }));
-
-        setFreshTaskIds(newTasks.map((t) => t.id));
-        setDb((prev) => {
-          const nextDb: StudentDatabase = {
-            ...prev,
-            [ownerId]: {
-              ...prev[ownerId],
-              plan: [...prev[ownerId].plan, ...newTasks],
-            },
+        try {
+          const res = await fetch('/api/student', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              kind: 'SCHEDULE_REVISION',
+              studentId: ownerId,
+              sub: card.sub,
+            }),
+          });
+          if (!res.ok) throw new Error('Failed to save plan');
+          const data = (await res.json()) as {
+            db: StudentDatabase;
+            mutation?: {
+              persisted: boolean;
+              alreadyExists?: boolean;
+              addedTasks: PlanTask[];
+            };
           };
-          persist(nextDb, pidRef.current);
-          return nextDb;
-        });
+          setDb(data.db);
 
-        if (btnEl) btnEl.textContent = `✓ ${titles.length} tasks add ho gaye`;
-        flyTasks(btnEl, titles.length);
-        confetti();
-        slamStamp('PLAN SET!');
-        triggerMascot('Ab lag ja!', 'party');
-        document
-          .getElementById('plan')
-          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          if (data.mutation?.alreadyExists) {
+            if (btnEl) btnEl.textContent = 'Plan pehle se added hai';
+            return;
+          }
+
+          const added = data.mutation?.addedTasks ?? [];
+          setFreshTaskIds(added.map((t) => t.id));
+          if (btnEl) btnEl.textContent = `✓ ${added.length} tasks add ho gaye`;
+          flyTasks(btnEl, added.length);
+          confetti();
+          slamStamp('PLAN SET!');
+          triggerMascot('Ab lag ja!', 'party');
+          document
+            .getElementById('plan')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } catch {
+          showToast('Plan save nahi ho paya');
+        }
       } else if (card.type === 'OPEN_PLUTO_NOTE') {
         const note = targetProfile.notes.find((x) => x.title === card.title);
         if (note) setModal({ kind: 'pluto', note });
@@ -545,7 +427,7 @@ export function BhaiApp() {
         setModal({ kind: 'quiz', sub: card.sub, moduleName: card.module });
       }
     },
-    [ask, persist, triggerMascot],
+    [ask, triggerMascot],
   );
 
   const handleSwitchPersona = useCallback(
@@ -553,26 +435,36 @@ export function BhaiApp() {
       if (busyRef.current) return;
       setPid(nextId);
       setFreshTaskIds([]);
-      persist(dbRef.current, nextId);
       darkenOrbs();
+      try {
+        localStorage.setItem(PERSONA_STORAGE_KEY, nextId);
+      } catch {
+        // ignore storage errors
+      }
     },
-    [darkenOrbs, persist],
+    [darkenOrbs],
   );
 
-  const handleReset = useCallback(() => {
+  const handleReset = useCallback(async () => {
     if (busyRef.current) return;
-    const freshDb = cloneDeep(SEED);
-    setDb(freshDb);
-    setFreshTaskIds([]);
-    cacheRef.current.clear();
-    persist(freshDb, pidRef.current);
-    darkenOrbs();
-    setChats({
-      rohan: [makeHelloMessage(freshDb, 'rohan')],
-      priya: [makeHelloMessage(freshDb, 'priya')],
-      arjun: [makeHelloMessage(freshDb, 'arjun')],
-    });
-  }, [darkenOrbs, persist]);
+    try {
+      const res = await fetch('/api/student', { method: 'POST' });
+      const data = res.ok
+        ? ((await res.json()) as { db: StudentDatabase })
+        : { db: cloneDeep(SEED) };
+      setDb(data.db);
+      setFreshTaskIds([]);
+      darkenOrbs();
+      setChats({
+        rohan: [makeHelloMessage(data.db, 'rohan')],
+        priya: [makeHelloMessage(data.db, 'priya')],
+        arjun: [makeHelloMessage(data.db, 'arjun')],
+      });
+      showToast('Demo data reset!');
+    } catch {
+      showToast('Reset failed');
+    }
+  }, [darkenOrbs]);
 
   const handleExportIcs = useCallback(() => {
     const content = buildIcsContent(dbRef.current[pidRef.current], pidRef.current);
@@ -615,7 +507,7 @@ export function BhaiApp() {
       await wait(1200);
       setFullView(true);
       const runPromise = ask('How can I clear my ATKT in Operating Systems?');
-      await wait(5600);
+      await wait(4500);
       if (fullViewRef.current) setFullView(false);
       await runPromise;
       triggerMascot('Ek click mein plan');
@@ -623,7 +515,7 @@ export function BhaiApp() {
       const cards = document.querySelectorAll('#chat .cards');
       const lastCardBtn = cards[cards.length - 1]?.querySelector('button');
       if (lastCardBtn instanceof HTMLElement) lastCardBtn.click();
-      await wait(2600);
+      await wait(2400);
       triggerMascot('Aur har step ka trace');
       await wait(900);
       const traceBtns = document.querySelectorAll('#chat .tracebtn');
@@ -716,9 +608,9 @@ export function BhaiApp() {
             addedPlanBlocks={addedPlanBlocks}
             onToggleFailPrimary={setFailPrimary}
             onAsk={(q) => void ask(q)}
-            onAction={handleAction}
+            onAction={(c, ownerId, btnEl) => void handleAction(c, ownerId, btnEl)}
             onShowTrace={(trace) => setModal({ kind: 'trace', trace })}
-            onReset={handleReset}
+            onReset={() => void handleReset()}
           />
         </div>
 
@@ -730,15 +622,25 @@ export function BhaiApp() {
           focusRunning={focusRunning}
           onToggleTask={(taskId, checked) => {
             setFreshTaskIds([]);
-            const target = dbRef.current[pidRef.current];
+            const currentId = pidRef.current;
+            const target = dbRef.current[currentId];
             const task = target.plan.find((t) => t.id === taskId);
             const firstReward = Boolean(task && checked && !task.xp);
+
+            // Optimistic update
             setDb((prev) => {
-              const cur = prev[pidRef.current];
-              const nextDb: StudentDatabase = {
+              const cur = prev[currentId];
+              const beforeLvl = getLevel(cur.xp ?? 0);
+              const nextXp = (cur.xp ?? 0) + (firstReward ? 50 : 0);
+              const afterLvl = getLevel(nextXp);
+              if (firstReward) {
+                notifyXp(50, afterLvl > beforeLvl, afterLvl);
+              }
+              return {
                 ...prev,
-                [pidRef.current]: {
+                [currentId]: {
                   ...cur,
+                  xp: nextXp,
                   plan: cur.plan.map((t) =>
                     t.id === taskId
                       ? { ...t, done: checked, xp: t.xp || firstReward }
@@ -746,13 +648,26 @@ export function BhaiApp() {
                   ),
                 },
               };
-              persist(nextDb, pidRef.current);
-              return nextDb;
             });
             if (checked) confetti();
-            if (firstReward) addXP(50);
+
+            void fetch('/api/student', {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                kind: 'TOGGLE_TASK',
+                studentId: currentId,
+                taskId,
+                done: checked,
+              }),
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((data: { db?: StudentDatabase } | null) => {
+                if (data?.db) setDb(data.db);
+              })
+              .catch(() => {});
           }}
-          onOpenArtifact={(card) => handleAction(card, pid, null)}
+          onOpenArtifact={(card) => void handleAction(card, pid, null)}
           onToggleFocus={() => setFocusRunning((r) => !r)}
           onOpenPanic={() => setModal({ kind: 'panic' })}
           onOpenViva={handleOpenViva}
@@ -768,18 +683,26 @@ export function BhaiApp() {
         starters={starters}
         onClose={() => setModal({ kind: 'closed' })}
         onQuizComplete={(code, moduleName, score, total) => {
-          const curProfile = dbRef.current[pidRef.current];
+          const currentId = pidRef.current;
+          const curProfile = dbRef.current[currentId];
           const subObj = curProfile.subs.find((s) => s.code === code);
           const modObj = subObj?.modules.find((m) => m.name === moduleName);
           if (!modObj) return null;
           const oldScore = modObj.quiz;
           const newScore = Math.round((score / total) * 100);
+          const xpGain = score > 0 ? score * 20 : 0;
+
           setDb((prev) => {
-            const p = prev[pidRef.current];
-            const nextDb: StudentDatabase = {
+            const p = prev[currentId];
+            const beforeLvl = getLevel(p.xp ?? 0);
+            const nextXp = (p.xp ?? 0) + xpGain;
+            const afterLvl = getLevel(nextXp);
+            if (xpGain > 0) notifyXp(xpGain, afterLvl > beforeLvl, afterLvl);
+            return {
               ...prev,
-              [pidRef.current]: {
+              [currentId]: {
                 ...p,
+                xp: nextXp,
                 subs: p.subs.map((s) =>
                   s.code !== code
                     ? s
@@ -792,15 +715,57 @@ export function BhaiApp() {
                 ),
               },
             };
-            persist(nextDb, pidRef.current);
-            return nextDb;
           });
-          if (score > 0) addXP(score * 20);
           if (score === total) confetti();
+
+          void fetch('/api/student', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              kind: 'RECORD_QUIZ',
+              studentId: currentId,
+              sub: code,
+              moduleName,
+              score,
+              total,
+            }),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: { db?: StudentDatabase } | null) => {
+              if (data?.db) setDb(data.db);
+            })
+            .catch(() => {});
+
           return { oldScore, newScore };
         }}
         onVivaComplete={(okCount, ownerId) => {
-          if (okCount > 0) addXP(okCount * 10, ownerId);
+          if (okCount <= 0) return;
+          const xpGain = okCount * 10;
+          setDb((prev) => {
+            const p = prev[ownerId];
+            const beforeLvl = getLevel(p.xp ?? 0);
+            const nextXp = (p.xp ?? 0) + xpGain;
+            const afterLvl = getLevel(nextXp);
+            notifyXp(xpGain, afterLvl > beforeLvl, afterLvl);
+            return {
+              ...prev,
+              [ownerId]: { ...p, xp: nextXp },
+            };
+          });
+          void fetch('/api/student', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              kind: 'ADD_XP',
+              studentId: ownerId,
+              amount: xpGain,
+            }),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: { db?: StudentDatabase } | null) => {
+              if (data?.db) setDb(data.db);
+            })
+            .catch(() => {});
         }}
         onAsk={(q) => void ask(q)}
         onSwitchPersona={handleSwitchPersona}
