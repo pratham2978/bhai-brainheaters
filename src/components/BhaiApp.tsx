@@ -81,6 +81,7 @@ export function BhaiApp() {
   const busyRef = useRef(busy);
   const failRef = useRef(failPrimary);
   const fullViewRef = useRef(fullView);
+  const chatsRef = useRef(chats);
   const touringRef = useRef(false);
 
   useEffect(() => {
@@ -89,7 +90,8 @@ export function BhaiApp() {
     busyRef.current = busy;
     failRef.current = failPrimary;
     fullViewRef.current = fullView;
-  }, [db, pid, busy, failPrimary, fullView]);
+    chatsRef.current = chats;
+  }, [db, pid, busy, failPrimary, fullView, chats]);
 
   const syncServerDb = useCallback(async (updateGreetings = false) => {
     try {
@@ -216,6 +218,17 @@ export function BhaiApp() {
       darkenOrbs();
 
       const currentId = pidRef.current;
+      const history = chatsRef.current[currentId]
+        .slice(1)
+        .slice(-8)
+        .map((m) => ({
+          role: m.role === 'me' ? ('user' as const) : ('assistant' as const),
+          content:
+            m.role === 'me'
+              ? (m.text ?? '')
+              : (m.html ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+        }))
+        .filter((m) => m.content.length > 0);
       const userMsgId = `me-${Date.now()}-${Math.random()}`;
       const bhaiMsgId = `bhai-${Date.now()}-${Math.random()}`;
 
@@ -258,6 +271,7 @@ export function BhaiApp() {
           body: JSON.stringify({
             studentId: currentId,
             query: q,
+            history,
             simulateFallback: failRef.current,
           }),
         });

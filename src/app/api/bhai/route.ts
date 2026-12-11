@@ -21,7 +21,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const { studentId, query, simulateFallback } = parsed.data;
+  const { studentId, query, history, simulateFallback } = parsed.data;
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
@@ -34,6 +34,7 @@ export async function POST(req: Request) {
         await runBhaiOrchestration({
           studentId,
           query,
+          history,
           simulateFallback,
           emit: send,
         });

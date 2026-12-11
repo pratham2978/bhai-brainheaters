@@ -102,6 +102,7 @@ async function main() {
       query: tc.query,
       simulateFallback: tc.simulateFallback ?? false,
       skipToolDelay: true,
+      skipExternalLlm: true,
     });
 
     const calledNames = result.trace.toolsCalled.map((t) => t.name);
@@ -146,11 +147,13 @@ async function main() {
     studentId: 'rohan',
     query: 'Where am I weak right now and what should I fix first?',
     skipToolDelay: true,
+    skipExternalLlm: true,
   });
   const cachedRepeat = await runBhaiOrchestration({
     studentId: 'rohan',
     query: 'Where am I weak right now and what should I fix first?',
     skipToolDelay: true,
+    skipExternalLlm: true,
   });
   assert.equal(cachedRepeat.trace.cacheHit, true, 'Expected cacheHit=true on repeat query');
   console.log('PASS  Short-TTL cache hit verified (cacheHit=true)');

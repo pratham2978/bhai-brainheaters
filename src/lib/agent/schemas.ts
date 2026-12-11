@@ -168,9 +168,15 @@ export const LilicSpecialistOutputSchema = z.object({
 });
 
 // API request schemas
+export const ChatHistoryItemSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().max(4000),
+});
+
 export const BhaiRequestSchema = z.object({
   studentId: PersonaIdSchema,
   query: z.string().trim().min(1).max(600),
+  history: z.array(ChatHistoryItemSchema).max(16).optional().default([]),
   simulateFallback: z.boolean().optional().default(false),
 });
 
