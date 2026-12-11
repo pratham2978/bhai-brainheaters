@@ -308,14 +308,15 @@ export async function runBhaiOrchestration(params: {
           inputSchema: z.object({
             subject: z
               .string()
-              .optional()
-              .describe('Optional subject code (e.g. OS, CN, TCS, DS, DBMS, AOA, M4)'),
+              .nullish()
+              .describe('Optional subject code (e.g. OS, CN, TCS, DS, DBMS, AOA, M4). Omit or pass null for all subjects.'),
           }),
           execute: async ({ subject }) => {
+            const sub = subject ?? undefined;
             const out = await recordTool(
               'get_student_progress',
-              { id: studentId, subject },
-              () => get_student_progress({ studentId, subject }),
+              { id: studentId, subject: sub },
+              () => get_student_progress({ studentId, subject: sub }),
             );
             collectedOutputs.get_student_progress = out;
             return out;
@@ -326,13 +327,14 @@ export async function runBhaiOrchestration(params: {
           description:
             'Aggregate quiz and lab scores by subject and module to identify weakest modules.',
           inputSchema: z.object({
-            subject: z.string().optional().describe('Optional subject code'),
+            subject: z.string().nullish().describe('Optional subject code. Omit or pass null for all subjects.'),
           }),
           execute: async ({ subject }) => {
+            const sub = subject ?? undefined;
             const out = await recordTool(
               'get_weak_topics',
-              { id: studentId, subject },
-              () => get_weak_topics({ studentId, subject }),
+              { id: studentId, subject: sub },
+              () => get_weak_topics({ studentId, subject: sub }),
             );
             collectedOutputs.get_weak_topics = out as WeakTopicsOutput;
             return out;
@@ -343,13 +345,14 @@ export async function runBhaiOrchestration(params: {
           description:
             'Fetch saved Pluto notes, Kabir QBank/PYQ/Formula packs, and recent Lilic doubts created by the student.',
           inputSchema: z.object({
-            subject: z.string().optional().describe('Optional subject code'),
+            subject: z.string().nullish().describe('Optional subject code. Omit or pass null for all subjects.'),
           }),
           execute: async ({ subject }) => {
+            const sub = subject ?? undefined;
             const out = await recordTool(
               'get_agent_artifacts',
-              { id: studentId, subject },
-              () => get_agent_artifacts({ studentId, subject }),
+              { id: studentId, subject: sub },
+              () => get_agent_artifacts({ studentId, subject: sub }),
             );
             collectedOutputs.get_agent_artifacts = out as AgentArtifactsOutput;
             return out;
@@ -422,14 +425,15 @@ export async function runBhaiOrchestration(params: {
           description:
             'Delegate to specialist Kabir to generate and save a new QBank / IMP pack for the weakest module of a subject.',
           inputSchema: z.object({
-            subject: z.string().optional().describe('Subject code to generate pack for'),
+            subject: z.string().nullish().describe('Optional subject code to generate pack for'),
           }),
           execute: async ({ subject }) => {
+            const sub = subject ?? undefined;
             const out = await recordTool(
               'ask_kabir',
-              { id: studentId, subject },
+              { id: studentId, subject: sub },
               async () => {
-                const k = await consultKabir(studentId, subject, true);
+                const k = await consultKabir(studentId, sub, true);
                 if (k.persisted) dbMutated = true;
                 return k.pack;
               },
@@ -443,14 +447,15 @@ export async function runBhaiOrchestration(params: {
           description:
             'Delegate to specialist Lilic for a 3-step concept breakdown on the student’s weakest module.',
           inputSchema: z.object({
-            subject: z.string().optional().describe('Subject code for concept help'),
+            subject: z.string().nullish().describe('Optional subject code for concept help'),
           }),
           execute: async ({ subject }) => {
+            const sub = subject ?? undefined;
             const out = await recordTool(
               'ask_lilic',
-              { id: studentId, subject },
+              { id: studentId, subject: sub },
               async () => {
-                const l = await consultLilic(studentId, subject);
+                const l = await consultLilic(studentId, sub);
                 return { topic: l.topic, steps: l.steps };
               },
             );
