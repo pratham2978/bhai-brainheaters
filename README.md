@@ -11,16 +11,16 @@ flowchart LR
     UI["Client UI (BhaiApp.tsx + 3D Stage)"] -->|POST /api/bhai SSE| API["app/api/bhai/route.ts"]
     UI -->|GET / PATCH / POST /api/student| ST["app/api/student/route.ts"]
     API --> Cache["Short-TTL Cache (60s)"]
-    API --> Orch["lib/agent/orchestrator.ts"]
+    API --> Orch["lib/agent/orchestrator.ts (AI SDK v7 streamText)"]
     Orch --> Tools["lib/agent/tools.ts (Zod I/O)"]
     Orch --> Spec["lib/agent/specialists.ts (Uzi, Kabir, Lilic)"]
-    Orch --> LLM["lib/agent/llm.ts (Timeout + Primary/Fallback)"]
-    Tools --> Store["lib/agent/store.ts (.data/db.json)"]
+    Orch --> LLM["lib/agent/llm.ts (Groq/Gemini/Gateway Timeout + Fallback)"]
+    Tools --> Store["lib/agent/store.ts (.data/db.json / tmp)"]
     ST --> Store
 ```
 
 ### Key Directories
-- `src/lib/agent/` — Zod schemas (`schemas.ts`), persistent JSON store (`store.ts`), 5 Zod-validated tools (`tools.ts`), specialist delegation (`specialists.ts`), 60s TTL cache (`cache.ts`), timeout/fallback LLM wrapper (`llm.ts`), and server orchestrator (`orchestrator.ts`).
+- `src/lib/agent/` — Zod schemas (`schemas.ts`), persistent JSON store (`store.ts`), 5 Zod-validated tools (`tools.ts`), specialist delegation (`specialists.ts`), 60s TTL cache (`cache.ts`), multi-provider LLM target registry (`llm.ts` for Groq, Gemini, OpenRouter, OpenAI, and Vercel AI Gateway), and AI SDK v7 multi-step orchestrator (`orchestrator.ts`).
 - `src/app/api/bhai/route.ts` — Streaming SSE endpoint emitting live tool pills, 3D orb focus events, streamed HTML deltas, validated Action Cards, and per-turn `TraceData`.
 - `src/app/api/student/route.ts` — REST endpoint (`GET`/`PATCH`/`POST`) persisting study-plan mutations, task completions, quiz scores, XP, and dataset resets in `.data/db.json`.
 - `src/components/` — 2-column workspace (`BhaiApp.tsx`, `Header.tsx`, `AgentStage3D.tsx`, `ChatPanel.tsx`, `SidePanel.tsx`, `ModalDialog.tsx`).
