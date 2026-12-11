@@ -196,7 +196,7 @@ export function ChatPanel({
           />{' '}
           Primary model fail karo (fallback test)
         </label>
-        <span>Demo mode: dummy data, simulated models</span>
+        <span>Seeded student dataset • Live AI tool-calling</span>
         <button
           type="button"
           className="item"

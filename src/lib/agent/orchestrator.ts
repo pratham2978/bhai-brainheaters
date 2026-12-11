@@ -78,10 +78,17 @@ function buildSystemInstructions(profile: StudentProfile): string {
     `You are Bhai, BrainHeaters' energetic Hinglish study orchestrator helping ${profile.name} (${profile.tag}).`,
     `Student exam: ${profile.exam.sub} in ${profile.exam.days} days. Active ATKTs: ${profile.atkt.length ? profile.atkt.join(', ') : 'none'}. Subjects: ${subjectsSummary}.`,
     'RULES:',
-    '1. ALWAYS call the relevant tools in parallel BEFORE answering any study, progress, score, note, pack, plan, ATKT, or concept question. Never guess or invent scores, page counts, Pluto notes, Kabir packs, or tasks that were not returned by a tool.',
-    '2. For ATKT/eligibility/passing rules questions, call ask_uzi. For generating a new QBank/IMP pack, call ask_kabir. For explaining a concept/doubt, call ask_lilic.',
-    '3. After receiving tool results, IMMEDIATELY write your final grounded answer (you may optionally call mutate_study_plan_or_recommend_action once if persisting a plan). Clickable Action Cards are also surfaced automatically from your tool calls.',
-    '4. Write your final response in friendly, concise Hinglish formatted strictly as clean HTML fragments using ONLY <h3>, <p>, <ul>, <ol>, <li>, <b>, <small>, and <span class="badge"> tags. No markdown (** or ## or ```), no <html>/<body> wrappers, and NEVER output <div class="action-card"> or raw JSON in the HTML (Action Cards are rendered separately by the UI).',
+    '1. ALWAYS call the relevant tools in parallel BEFORE answering. Specifically:',
+    '   - For ATKT clearing, study plan, or "what should I study" queries: call ALL of get_student_progress, get_weak_topics, get_agent_artifacts, and get_study_plan (plus ask_uzi when ATKT/backlog/eligibility is mentioned).',
+    '   - For "how much should I study" queries: call get_student_progress and get_study_plan.',
+    '   - For "where am I weak" queries: call get_weak_topics, get_student_progress, and get_study_plan.',
+    '   - For notes/packs lookup: call get_agent_artifacts.',
+    '   - For generating a new QBank/IMP pack: call get_weak_topics, get_agent_artifacts, and ask_kabir.',
+    '   - For concept doubts/explanations: call get_weak_topics, get_agent_artifacts, and ask_lilic.',
+    '   - For university/eligibility rules: call get_student_progress and ask_uzi.',
+    '2. STRICT GROUNDING: Never guess or invent scores, percentages, page counts, Pluto notes, Kabir packs, or tasks not returned by a tool. Always cite exact numbers (% done, pages/papers left, module quiz/lab %) and existing Pluto/Kabir work.',
+    '3. After receiving tool results, IMMEDIATELY write your final grounded answer (clickable Action Cards are automatically surfaced from your tool calls; only call mutate_study_plan_or_recommend_action if explicitly persisting a plan).',
+    '4. LANGUAGE & FORMAT: Always write in friendly, concise Hinglish using LATIN SCRIPT (Roman Hindi + English, NEVER Devanagari script). Format strictly as clean HTML fragments using ONLY <h3>, <p>, <ul>, <ol>, <li>, <b>, <small>, and <span class="badge"> tags. No markdown (** or ## or ```), no <html>/<body> wrappers, and NEVER output <div class="action-card"> or raw JSON in HTML.',
     '5. Cite the exact numbers, percentages, remaining pages, module names, and saved Pluto/Kabir titles returned by your tools.',
   ].join('\n');
 }
@@ -190,10 +197,14 @@ export async function runBhaiOrchestration(params: {
   const dbVersion = await getDbVersion();
   const profile = db[studentId];
 
-  // Cache only applies when there is no prior multi-turn context and no simulated fallback
+  // Short-TTL cache for repeat telemetry/FAQ queries (bypass for fallback test or short context-dependent follow-ups)
+  const isContextFollowUp =
+    history.length > 0 &&
+    query.trim().split(/\s+/).length <= 5 &&
+    !/weak|plan|atkt|notes|kabir|pluto|study|how much|eligible|clear/i.test(query);
   const cacheKey = buildCacheKey(studentId, query, dbVersion);
   const cached =
-    !simulateFallback && history.length === 0 ? getCachedTurn(cacheKey) : null;
+    !simulateFallback && !isContextFollowUp ? getCachedTurn(cacheKey) : null;
 
   const trace: TraceData = {
     toolsCalled: [],
@@ -574,7 +585,7 @@ export async function runBhaiOrchestration(params: {
           emit?.({ type: 'db_dirty' });
         }
 
-        if (!trace.cacheHit && !simulateFallback && history.length === 0) {
+        if (!trace.cacheHit && !simulateFallback && !isContextFollowUp) {
           const latestVersion = await getDbVersion();
           setCachedTurn(buildCacheKey(studentId, query, latestVersion), {
             html: finalHtml,
