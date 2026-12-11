@@ -385,11 +385,11 @@ export async function runBhaiOrchestration(params: {
       } catch (err) {
         fallbackTriggered = true;
         const msg = err instanceof Error ? err.message : 'provider error';
-        const shortMsg = msg.length > 90 ? `${msg.slice(0, 87)}...` : msg;
+        console.warn(`[Bhai] ${target.label} failed: ${msg}`);
         emit?.({
           type: 'pill',
           id: `fallback-${idx}`,
-          text: `${target.label} failed (${shortMsg}), trying next fallback`,
+          text: `${target.label} unavailable, switching to fallback`,
           status: 'warn',
         });
       }

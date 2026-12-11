@@ -1,6 +1,6 @@
 import { tool } from 'ai';
 import { z } from 'zod';
-import { ActionCardSchema, StudyRangeSchema } from '@/lib/agent/schemas';
+import { StudyRangeSchema } from '@/lib/agent/schemas';
 import {
   consultKabir,
   consultLilic,
@@ -122,12 +122,38 @@ export function createBhaiAgentTools(params: {
 
     mutate_study_plan_or_recommend_action: tool({
       description:
-        'Recommend a clickable UI Action Card (mode="recommend") or persist a revision plan (mode="persist") grounded in student data.',
+        'Persist a revision plan (mode="persist", actionType="SCHEDULE_REVISION", sub="OS") or recommend a clickable UI Action Card (mode="recommend").',
       inputSchema: z.object({
         mode: z.enum(['recommend', 'persist']).default('recommend'),
-        action: ActionCardSchema,
+        actionType: z.enum([
+          'SCHEDULE_REVISION',
+          'OPEN_PLUTO_NOTE',
+          'OPEN_KABIR_PACK',
+          'START_QUIZ',
+          'ASK_UZI_RULE',
+        ]),
+        label: z.string().describe('Button label for the Action Card'),
+        sub: z.string().nullish().describe('Subject code (for SCHEDULE_REVISION or START_QUIZ)'),
+        title: z.string().nullish().describe('Note or pack title (for OPEN_PLUTO_NOTE or OPEN_KABIR_PACK)'),
+        module: z.string().nullish().describe('Module name (for START_QUIZ)'),
       }),
-      execute: async ({ mode, action }) => {
+      execute: async ({ mode, actionType, label, sub, title, module }) => {
+        const action: ActionCard =
+          actionType === 'SCHEDULE_REVISION'
+            ? { type: 'SCHEDULE_REVISION', label, sub: sub ?? 'OS' }
+            : actionType === 'OPEN_PLUTO_NOTE'
+              ? { type: 'OPEN_PLUTO_NOTE', label, title: title ?? '' }
+              : actionType === 'OPEN_KABIR_PACK'
+                ? { type: 'OPEN_KABIR_PACK', label, title: title ?? '' }
+                : actionType === 'START_QUIZ'
+                  ? {
+                      type: 'START_QUIZ',
+                      label,
+                      sub: sub ?? 'OS',
+                      module: module ?? 'M3: Deadlocks',
+                    }
+                  : { type: 'ASK_UZI_RULE', label };
+
         const res = await mutate_study_plan_or_recommend_action({
           studentId,
           mode,

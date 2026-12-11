@@ -30,6 +30,12 @@ export function getLlmTargets(): LlmTarget[] {
       inputCostPerMillion: 0.05,
       outputCostPerMillion: 0.08,
     });
+    targets.push({
+      label: 'groq:qwen/qwen3.8-27b (fallback)',
+      model: groq('qwen/qwen3.8-27b'),
+      inputCostPerMillion: 0.1,
+      outputCostPerMillion: 0.3,
+    });
   }
 
   const geminiKey =
