@@ -78,10 +78,10 @@ function buildSystemInstructions(profile: StudentProfile): string {
     `You are Bhai, BrainHeaters' energetic Hinglish study orchestrator helping ${profile.name} (${profile.tag}).`,
     `Student exam: ${profile.exam.sub} in ${profile.exam.days} days. Active ATKTs: ${profile.atkt.length ? profile.atkt.join(', ') : 'none'}. Subjects: ${subjectsSummary}.`,
     'RULES:',
-    '1. ALWAYS call the relevant tools BEFORE answering any study, progress, score, note, pack, plan, ATKT, or concept question. Never guess or invent scores, page counts, Pluto notes, Kabir packs, or tasks that were not returned by a tool.',
+    '1. ALWAYS call the relevant tools in parallel BEFORE answering any study, progress, score, note, pack, plan, ATKT, or concept question. Never guess or invent scores, page counts, Pluto notes, Kabir packs, or tasks that were not returned by a tool.',
     '2. For ATKT/eligibility/passing rules questions, call ask_uzi. For generating a new QBank/IMP pack, call ask_kabir. For explaining a concept/doubt, call ask_lilic.',
-    '3. After gathering tool data, call mutate_study_plan_or_recommend_action (with mode="recommend") 1 to 3 times to suggest clickable Action Cards (e.g., SCHEDULE_REVISION, OPEN_PLUTO_NOTE, OPEN_KABIR_PACK, START_QUIZ, ASK_UZI_RULE) grounded in the fetched data.',
-    '4. Write your final response in friendly, concise Hinglish formatted strictly as clean HTML fragments using ONLY <h3>, <p>, <ul>, <ol>, <li>, <b>, <small>, and <span class="badge"> tags. No markdown (** or ## or ```), no <html> or <body> wrappers.',
+    '3. After receiving tool results, IMMEDIATELY write your final grounded answer (you may optionally call mutate_study_plan_or_recommend_action once if persisting a plan). Clickable Action Cards are also surfaced automatically from your tool calls.',
+    '4. Write your final response in friendly, concise Hinglish formatted strictly as clean HTML fragments using ONLY <h3>, <p>, <ul>, <ol>, <li>, <b>, <small>, and <span class="badge"> tags. No markdown (** or ## or ```), no <html>/<body> wrappers, and NEVER output <div class="action-card"> or raw JSON in the HTML (Action Cards are rendered separately by the UI).',
     '5. Cite the exact numbers, percentages, remaining pages, module names, and saved Pluto/Kabir titles returned by your tools.',
   ].join('\n');
 }
@@ -152,6 +152,7 @@ function normalizeToCleanHtml(raw: string): string {
     .replace(/^```(?:html)?\s*/i, '')
     .replace(/```\s*$/i, '')
     .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+    .replace(/<div\b[^>]*class=["'][^"']*action-card[^"']*["'][^>]*>[\s\S]*?<\/div>/gi, '')
     .trim();
 
   if (/<(p|h3|ul|ol|li)\b/i.test(cleaned)) {
@@ -239,7 +240,7 @@ export async function runBhaiOrchestration(params: {
   }
 
   const targets = skipExternalLlm ? [] : getLlmTargets();
-  const timeoutMs = Number(process.env.LLM_TIMEOUT_MS || 8000);
+  const timeoutMs = Math.max(15000, Number(process.env.LLM_TIMEOUT_MS || 15000));
 
   if (targets.length > 0) {
     let startIndex = 0;
@@ -473,7 +474,10 @@ export async function runBhaiOrchestration(params: {
           instructions: buildSystemInstructions(profile),
           messages,
           tools: agentTools,
-          stopWhen: isStepCount(6),
+          stopWhen: isStepCount(10),
+          providerOptions: target.label.startsWith('groq:')
+            ? { groq: { reasoningEffort: 'low' } }
+            : undefined,
           abortSignal: AbortSignal.timeout(timeoutMs),
         });
 
@@ -496,8 +500,8 @@ export async function runBhaiOrchestration(params: {
             streamedText += part.text;
             emit?.({ type: 'delta', chunk: part.text });
           } else if (part.type === 'finish') {
-            inputTokens = part.totalUsage.inputTokens ?? 0;
-            outputTokens = part.totalUsage.outputTokens ?? 0;
+            inputTokens += part.totalUsage.inputTokens ?? 0;
+            outputTokens += part.totalUsage.outputTokens ?? 0;
           } else if (part.type === 'error') {
             streamError = part.error;
           }
@@ -507,6 +511,36 @@ export async function runBhaiOrchestration(params: {
           throw streamError instanceof Error
             ? streamError
             : new Error(String(streamError));
+        }
+
+        if (!streamedText.trim() && stepTools.length > 0) {
+          const synth = streamText({
+            model: target.model,
+            instructions: buildSystemInstructions(profile),
+            prompt: `Student question: "${query}"\n\nVerified tool outputs:\n${JSON.stringify(collectedOutputs)}\n\nWrite the final grounded Hinglish HTML answer citing only numbers and items from these tool outputs.`,
+            providerOptions: target.label.startsWith('groq:')
+              ? { groq: { reasoningEffort: 'low' } }
+              : undefined,
+            abortSignal: AbortSignal.timeout(timeoutMs),
+          });
+          for await (const part of synth.stream) {
+            if (part.type === 'text-delta') {
+              if (!writingPillSent) {
+                writingPillSent = true;
+                emit?.({
+                  type: 'pill',
+                  id: 'writing',
+                  text: 'Jawab likh raha hai',
+                  status: 'done',
+                });
+              }
+              streamedText += part.text;
+              emit?.({ type: 'delta', chunk: part.text });
+            } else if (part.type === 'finish') {
+              inputTokens += part.totalUsage.inputTokens ?? 0;
+              outputTokens += part.totalUsage.outputTokens ?? 0;
+            }
+          }
         }
 
         if (!streamedText.trim()) {

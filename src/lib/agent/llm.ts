@@ -16,8 +16,8 @@ export function getLlmTargets(): LlmTarget[] {
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (groqKey) {
     const groq = createGroq({ apiKey: groqKey });
-    const primary = process.env.PRIMARY_MODEL?.trim() || 'llama-3.3-70b-versatile';
-    const fallback = process.env.FALLBACK_MODEL?.trim() || 'llama-3.1-8b-instant';
+    const primary = process.env.PRIMARY_MODEL?.trim() || 'openai/gpt-oss-120b';
+    const fallback = process.env.FALLBACK_MODEL?.trim() || 'openai/gpt-oss-20b';
     targets.push({
       label: `groq:${primary}`,
       model: groq(primary),
