@@ -198,6 +198,16 @@ main {
   flex: none;
   border-bottom: 1px solid var(--line);
   background: #0f1730;
+  overflow: hidden;
+  transition: height 0.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease,
+    border-bottom-width 0.35s ease;
+}
+
+.board.collapsed {
+  height: 0;
+  opacity: 0;
+  border-bottom-width: 0;
+  pointer-events: none;
 }
 
 .board canvas {

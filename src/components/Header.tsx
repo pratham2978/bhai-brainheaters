@@ -8,6 +8,7 @@ interface HeaderProps {
   db: StudentDatabase;
   pid: PersonaId;
   busy: boolean;
+  stageVisible: boolean;
   mascotMood: '' | 'think' | 'party';
   mascotSay: string | null;
   onMascotSay: (text: string, mood?: '' | 'think' | 'party') => void;
@@ -15,12 +16,14 @@ interface HeaderProps {
   onOpenPalette: () => void;
   onStartTour: () => void;
   onOpenWheel: () => void;
+  onToggleStage: () => void;
 }
 
 export function Header({
   db,
   pid,
   busy,
+  stageVisible,
   mascotMood,
   mascotSay,
   onMascotSay,
@@ -28,6 +31,7 @@ export function Header({
   onOpenPalette,
   onStartTour,
   onOpenWheel,
+  onToggleStage,
 }: HeaderProps) {
   const buddyRef = useRef<SVGSVGElement | null>(null);
   const [eyeOffset, setEyeOffset] = useState<{ x: number; y: number }>({
@@ -153,6 +157,15 @@ export function Header({
       </button>
       <button type="button" className="chunk" id="spin" onClick={onOpenWheel}>
         🎡 Spin
+      </button>
+      <button
+        type="button"
+        className={`chunk${stageVisible ? ' on' : ''}`}
+        id="stage-toggle"
+        aria-pressed={stageVisible}
+        onClick={onToggleStage}
+      >
+        🪐 3D
       </button>
       <div className="personas" id="personas">
         {(Object.keys(db) as PersonaId[]).map((k) => {

@@ -54,6 +54,7 @@ export function BhaiApp() {
   const [freshTaskIds, setFreshTaskIds] = useState<number[]>([]);
   const [failPrimary, setFailPrimary] = useState(false);
   const [fullView, setFullView] = useState(false);
+  const [stageOpen, setStageOpen] = useState(true);
   const [showIntro, setShowIntro] = useState(true);
 
   const [chats, setChats] = useState<Record<PersonaId, ChatMessage[]>>(() => ({
@@ -83,6 +84,7 @@ export function BhaiApp() {
   const fullViewRef = useRef(fullView);
   const chatsRef = useRef(chats);
   const touringRef = useRef(false);
+  const collapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     dbRef.current = db;
@@ -213,6 +215,11 @@ export function BhaiApp() {
       if (busyRef.current || !q.trim()) return;
       paperPlane();
       triggerMascot('Soch raha hoon...', 'think');
+      if (collapseTimerRef.current) {
+        clearTimeout(collapseTimerRef.current);
+        collapseTimerRef.current = null;
+      }
+      setStageOpen(true);
       setBusy(true);
       busyRef.current = true;
       darkenOrbs();
@@ -284,6 +291,16 @@ export function BhaiApp() {
         const decoder = new TextDecoder();
         let buffer = '';
 
+        let collapsedForReply = false;
+        const scheduleCollapse = () => {
+          if (collapsedForReply) return;
+          collapsedForReply = true;
+          collapseTimerRef.current = setTimeout(() => {
+            setStageOpen(false);
+            collapseTimerRef.current = null;
+          }, 500);
+        };
+
         const processLine = (ev: BhaiStreamEvent) => {
           if (ev.type === 'pill') {
             addOrUpdatePill({
@@ -296,6 +313,7 @@ export function BhaiApp() {
           } else if (ev.type === 'db_dirty') {
             void syncServerDb(false);
           } else if (ev.type === 'delta') {
+            scheduleCollapse();
             setChats((prev) => ({
               ...prev,
               [currentId]: prev[currentId].map((m) =>
@@ -321,6 +339,7 @@ export function BhaiApp() {
               ),
             }));
           } else if (ev.type === 'done') {
+            scheduleCollapse();
             setChats((prev) => ({
               ...prev,
               [currentId]: prev[currentId].map((m) =>
@@ -447,8 +466,13 @@ export function BhaiApp() {
   const handleSwitchPersona = useCallback(
     (nextId: PersonaId) => {
       if (busyRef.current) return;
+      if (collapseTimerRef.current) {
+        clearTimeout(collapseTimerRef.current);
+        collapseTimerRef.current = null;
+      }
       setPid(nextId);
       setFreshTaskIds([]);
+      setStageOpen(chatsRef.current[nextId].length <= 1);
       darkenOrbs();
       try {
         localStorage.setItem(PERSONA_STORAGE_KEY, nextId);
@@ -461,6 +485,10 @@ export function BhaiApp() {
 
   const handleReset = useCallback(async () => {
     if (busyRef.current) return;
+    if (collapseTimerRef.current) {
+      clearTimeout(collapseTimerRef.current);
+      collapseTimerRef.current = null;
+    }
     try {
       const res = await fetch('/api/student', { method: 'POST' });
       const data = res.ok
@@ -468,6 +496,7 @@ export function BhaiApp() {
         : { db: cloneDeep(SEED) };
       setDb(data.db);
       setFreshTaskIds([]);
+      setStageOpen(true);
       darkenOrbs();
       setChats({
         rohan: [makeHelloMessage(data.db, 'rohan')],
@@ -596,6 +625,7 @@ export function BhaiApp() {
         db={db}
         pid={pid}
         busy={busy}
+        stageVisible={stageOpen || fullView}
         mascotMood={mascotMood}
         mascotSay={mascotSay}
         onMascotSay={triggerMascot}
@@ -603,6 +633,7 @@ export function BhaiApp() {
         onOpenPalette={() => setModal({ kind: 'palette' })}
         onStartTour={() => void handleTour()}
         onOpenWheel={handleOpenWheel}
+        onToggleStage={() => setStageOpen((s) => !s)}
       />
 
       <main>
@@ -612,6 +643,7 @@ export function BhaiApp() {
             activeTool={activeTool}
             busy={busy}
             fullView={fullView}
+            collapsed={!stageOpen}
             onToggleFullView={() => setFullView((v) => !v)}
           />
           <ChatPanel

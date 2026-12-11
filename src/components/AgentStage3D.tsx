@@ -10,6 +10,7 @@ interface AgentStage3DProps {
   activeTool: string | null;
   busy: boolean;
   fullView: boolean;
+  collapsed: boolean;
   onToggleFullView: () => void;
 }
 
@@ -64,6 +65,7 @@ export function AgentStage3D({
   activeTool,
   busy,
   fullView,
+  collapsed,
   onToggleFullView,
 }: AgentStage3DProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -467,7 +469,10 @@ export function AgentStage3D({
   }, []);
 
   return (
-    <div className={`board${fullView ? ' full' : ''}`} id="board">
+    <div
+      className={`board${fullView ? ' full' : ''}${collapsed && !fullView ? ' collapsed' : ''}`}
+      id="board"
+    >
       <canvas
         ref={canvasRef}
         role="img"
