@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
+import { SEED } from '@/data/seed';
 import { clearResponseCache } from '@/lib/agent/cache';
 import { StudentPatchSchema } from '@/lib/agent/schemas';
 import { mutateStudent, readStore, resetDb } from '@/lib/agent/store';
 import { mutate_study_plan_or_recommend_action } from '@/lib/agent/tools';
-import { getLevel } from '@/lib/orchestrator';
+import { cloneDeep, getLevel } from '@/lib/orchestrator';
 
 export async function GET() {
   const store = await readStore();
@@ -132,6 +133,28 @@ export async function PATCH(req: Request) {
       awardedXp,
       leveledUp,
       newLevel,
+    });
+  }
+
+  if (action.kind === 'REMOVE_TASK') {
+    const updated = await mutateStudent(action.studentId, (p) => ({
+      ...p,
+      plan: p.plan.filter((t) => t.id !== action.taskId),
+    }));
+    return NextResponse.json({
+      db: updated.db,
+      version: updated.version,
+    });
+  }
+
+  if (action.kind === 'RESET_PLAN') {
+    const updated = await mutateStudent(action.studentId, (p) => ({
+      ...p,
+      plan: cloneDeep(SEED[action.studentId].plan),
+    }));
+    return NextResponse.json({
+      db: updated.db,
+      version: updated.version,
     });
   }
 

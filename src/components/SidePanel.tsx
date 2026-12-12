@@ -22,6 +22,8 @@ interface SidePanelProps {
   focusLeft: number;
   focusRunning: boolean;
   onToggleTask: (taskId: number, checked: boolean) => void;
+  onRemoveTask: (taskId: number) => void;
+  onResetPlan: () => void;
   onOpenArtifact: (card: ActionCard) => void;
   onToggleFocus: () => void;
   onOpenPanic: () => void;
@@ -36,6 +38,8 @@ export function SidePanel({
   focusLeft,
   focusRunning,
   onToggleTask,
+  onRemoveTask,
+  onResetPlan,
   onOpenArtifact,
   onToggleFocus,
   onOpenPanic,
@@ -181,29 +185,68 @@ export function SidePanel({
       </section>
 
       <section id="plan">
-        <h2>
-          My plan ({doneCount}/{sortedTasks.length})
-        </h2>
+        <div className="row" style={{ marginBottom: '8px' }}>
+          <h2 style={{ marginBottom: 0 }}>
+            My plan ({doneCount}/{sortedTasks.length})
+          </h2>
+          {p.plan.some((t) => Boolean(t.block)) && (
+            <button
+              type="button"
+              className="chunk"
+              style={{ fontSize: '11.5px', padding: '2px 9px' }}
+              onClick={onResetPlan}
+              title="Clear added revision tasks so you can re-add"
+            >
+              ↺ Reset plan
+            </button>
+          )}
+        </div>
         {sortedTasks.map((t) => (
-          <label
+          <div
             key={t.id}
             className={`box task${t.done ? ' fin' : ''}${
               freshTaskIds.includes(t.id) ? ' new' : ''
             }`}
+            style={{ justifyContent: 'space-between' }}
           >
-            <input
-              type="checkbox"
-              checked={t.done}
-              onChange={(e) => onToggleTask(t.id, e.target.checked)}
-            />
-            <span>
-              {t.title}
-              <br />
-              <small className={t.day < 0 && !t.done ? 'badge' : ''}>
-                {dayName(t.day, nowMs)}
-              </small>
-            </span>
-          </label>
+            <label
+              style={{
+                display: 'flex',
+                gap: '10px',
+                alignItems: 'flex-start',
+                flex: 1,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={t.done}
+                onChange={(e) => onToggleTask(t.id, e.target.checked)}
+              />
+              <span>
+                {t.title}
+                <br />
+                <small className={t.day < 0 && !t.done ? 'badge' : ''}>
+                  {dayName(t.day, nowMs)}
+                </small>
+              </span>
+            </label>
+            <button
+              type="button"
+              className="item"
+              aria-label={`Remove ${t.title}`}
+              title="Remove task"
+              style={{
+                textDecoration: 'none',
+                opacity: 0.55,
+                fontSize: '13px',
+                padding: '0 4px',
+              }}
+              onClick={() => onRemoveTask(t.id)}
+            >
+              ✕
+            </button>
+          </div>
         ))}
         <button
           type="button"

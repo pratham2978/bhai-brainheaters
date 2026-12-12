@@ -205,4 +205,13 @@ export const StudentPatchSchema = z.discriminatedUnion('kind', [
     studentId: PersonaIdSchema,
     amount: z.number().int().min(1).max(500),
   }),
+  z.object({
+    kind: z.literal('REMOVE_TASK'),
+    studentId: PersonaIdSchema,
+    taskId: z.number(),
+  }),
+  z.object({
+    kind: z.literal('RESET_PLAN'),
+    studentId: PersonaIdSchema,
+  }),
 ]);

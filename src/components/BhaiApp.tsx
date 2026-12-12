@@ -406,6 +406,10 @@ export function BhaiApp() {
       if (card.type === 'SCHEDULE_REVISION') {
         if (targetProfile.plan.some((t) => t.block === card.sub && !t.done)) {
           if (btnEl) btnEl.textContent = 'Plan pehle se added hai';
+          showToast('Plan pehle se added hai — "↺ Reset plan" dabake phir add kar');
+          document
+            .getElementById('plan')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
           return;
         }
 
@@ -705,6 +709,55 @@ export function BhaiApp() {
                 studentId: currentId,
                 taskId,
                 done: checked,
+              }),
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((data: { db?: StudentDatabase } | null) => {
+                if (data?.db) setDb(data.db);
+              })
+              .catch(() => {});
+          }}
+          onRemoveTask={(taskId) => {
+            const currentId = pidRef.current;
+            setDb((prev) => ({
+              ...prev,
+              [currentId]: {
+                ...prev[currentId],
+                plan: prev[currentId].plan.filter((t) => t.id !== taskId),
+              },
+            }));
+            void fetch('/api/student', {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                kind: 'REMOVE_TASK',
+                studentId: currentId,
+                taskId,
+              }),
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((data: { db?: StudentDatabase } | null) => {
+                if (data?.db) setDb(data.db);
+              })
+              .catch(() => {});
+          }}
+          onResetPlan={() => {
+            const currentId = pidRef.current;
+            setFreshTaskIds([]);
+            setDb((prev) => ({
+              ...prev,
+              [currentId]: {
+                ...prev[currentId],
+                plan: cloneDeep(SEED[currentId].plan),
+              },
+            }));
+            showToast('Plan reset — ab phir se add kar sakte ho!');
+            void fetch('/api/student', {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                kind: 'RESET_PLAN',
+                studentId: currentId,
               }),
             })
               .then((r) => (r.ok ? r.json() : null))
