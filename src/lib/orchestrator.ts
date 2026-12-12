@@ -241,7 +241,7 @@ export function routeQuery(q: string, p: StudentProfile): RouteResult {
   const intent: RouteResult['intent'] =
     /eligib|rule|grace|passing|how many atkt/.test(t)
       ? 'rules'
-      : /generate|new qbank|make.*(qbank|imp)|bana.*(qbank|imp)/.test(t)
+      : /\bqb\b|qbank|generate|make.*(qbank|imp)|bana.*(qbank|imp)/.test(t)
         ? 'kabir'
         : /explain|samjha|concept|what is|why does/.test(t)
           ? 'lilic'

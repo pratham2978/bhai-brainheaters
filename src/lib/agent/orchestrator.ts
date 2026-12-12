@@ -327,6 +327,20 @@ export async function runBhaiOrchestration(params: {
 
     for (let idx = startIndex; idx < targets.length; idx++) {
       const target = targets[idx]!;
+      let emittedFallbackBanner = false;
+      const emitWithFallbackBanner: typeof emit = emit
+        ? (ev) => {
+            if (fallbackTriggered && !emittedFallbackBanner && ev.type === 'delta') {
+              emittedFallbackBanner = true;
+              emit({
+                type: 'delta',
+                chunk: `<p><small><span class="badge" style="background:var(--rani)">Fallback</span> Primary model unavailable/timed out — answered via <b>${target.label}</b>.</small></p>`,
+              });
+            }
+            emit(ev);
+          }
+        : undefined;
+
       try {
         const res = await runSingleLlmTarget({
           target,
@@ -335,10 +349,14 @@ export async function runBhaiOrchestration(params: {
           query,
           history,
           timeoutMs,
-          emit,
+          emit: emitWithFallbackBanner,
         });
 
-        const grounding = verifyGrounding(res.html, res.toolsCalled);
+        const fallbackPrefix = fallbackTriggered
+          ? `<p><small><span class="badge" style="background:var(--rani)">Fallback</span> Primary model unavailable/timed out — answered via <b>${target.label}</b>.</small></p>`
+          : '';
+        const finalHtml = fallbackPrefix + res.html;
+        const grounding = verifyGrounding(finalHtml, res.toolsCalled);
         const trace: TraceData = {
           toolsCalled: res.toolsCalled,
           totalLatencyMs: Math.round(performance.now() - t0),
@@ -366,7 +384,7 @@ export async function runBhaiOrchestration(params: {
         if (cacheable) {
           const latestVersion = await getDbVersion();
           setCachedTurn(buildCacheKey(studentId, query, latestVersion), {
-            html: res.html,
+            html: finalHtml,
             cards: res.cards,
             tools: res.toolsCalled,
             at: Date.now(),
@@ -377,7 +395,7 @@ export async function runBhaiOrchestration(params: {
         emit?.({ type: 'trace', trace });
         emit?.({ type: 'done' });
         return {
-          html: res.html,
+          html: finalHtml,
           cards: res.cards,
           trace,
           dbMutated: res.dbMutated,

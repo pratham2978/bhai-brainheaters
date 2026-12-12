@@ -62,7 +62,7 @@ export function buildSystemInstructions(profile: StudentProfile): string {
     '   - For "how much should I study" queries: call get_student_progress and get_study_plan.',
     '   - For "where am I weak" queries: call get_weak_topics, get_student_progress, and get_study_plan.',
     '   - For notes/packs lookup: call get_agent_artifacts.',
-    '   - For generating a new QBank/IMP pack: call get_weak_topics, get_agent_artifacts, and ask_kabir.',
+    '   - For generating a new QBank/IMP pack (or if the student asks about "qb" / "qbank"): call get_weak_topics, get_agent_artifacts, and ask_kabir.',
     '   - For concept doubts/explanations: call get_weak_topics, get_agent_artifacts, and ask_lilic.',
     '   - For university/eligibility rules: call get_student_progress and ask_uzi.',
     '2. STRICT GROUNDING: Never guess or invent ANY number, score, page count, Pluto note, Kabir pack, or task not returned by a tool. ONLY write percentages (`%`) that appeared verbatim in a tool JSON output—keep advice like "aim well above passing" qualitative with no invented numbers.',
@@ -346,8 +346,13 @@ export async function runGroundedDeterministicPipeline(params: {
     emit?.({ type: 'db_dirty' });
   }
 
+  const fallbackBanner = fallbackTriggered
+    ? '<p><small><span class="badge" style="background:var(--rani)">Fallback</span> Primary model timed out — answered via fallback model.</small></p>'
+    : '';
+  const finalHtml = fallbackBanner + composed.html;
+
   const streamer = new HtmlTagSafeStreamer();
-  const chunks = composed.html.split(/(?<=\s|>)/);
+  const chunks = finalHtml.split(/(?<=\s|>)/);
   for (const chunk of chunks) {
     if (!chunk) continue;
     const safeChunk = streamer.push(chunk);
@@ -360,8 +365,8 @@ export async function runGroundedDeterministicPipeline(params: {
   const inputTokens = Math.ceil(
     (query.length + JSON.stringify(out).length) / 4,
   );
-  const outputTokens = Math.ceil(composed.html.length / 4);
-  const grounding = verifyGrounding(composed.html, toolsCalled);
+  const outputTokens = Math.ceil(finalHtml.length / 4);
+  const grounding = verifyGrounding(finalHtml, toolsCalled);
 
   const trace: TraceData = {
     toolsCalled,
@@ -394,7 +399,7 @@ export async function runGroundedDeterministicPipeline(params: {
   emit?.({ type: 'done' });
 
   return {
-    html: composed.html,
+    html: finalHtml,
     cards: validatedCards,
     trace,
     dbMutated,
