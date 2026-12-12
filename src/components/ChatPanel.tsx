@@ -343,14 +343,20 @@ export function ChatPanel({
       </form>
 
       <div className="opts">
-        <label>
+        <label
+          style={{
+            cursor: 'pointer',
+            fontWeight: failPrimary ? 700 : 500,
+            color: failPrimary ? 'var(--rani)' : undefined,
+          }}
+        >
           <input
             type="checkbox"
             id="fail"
             checked={failPrimary}
             onChange={(e) => onToggleFailPrimary(e.target.checked)}
           />{' '}
-          Primary model fail karo (fallback test)
+          Primary model fail karo (fallback test){failPrimary ? ' — ON' : ''}
         </label>
         <span>Seeded student dataset • Live AI tool-calling</span>
         <button

@@ -271,6 +271,10 @@ export function BhaiApp() {
         }));
       };
 
+      const shouldSimulateFallback =
+        failRef.current ||
+        /\b(simulate\s+fallback|fallback\s+test|fail\s+primary)\b/i.test(q);
+
       try {
         const res = await fetch('/api/bhai', {
           method: 'POST',
@@ -279,7 +283,7 @@ export function BhaiApp() {
             studentId: currentId,
             query: q,
             history,
-            simulateFallback: failRef.current,
+            simulateFallback: shouldSimulateFallback,
           }),
         });
 
@@ -656,7 +660,10 @@ export function BhaiApp() {
             busy={busy}
             failPrimary={failPrimary}
             addedPlanBlocks={addedPlanBlocks}
-            onToggleFailPrimary={setFailPrimary}
+            onToggleFailPrimary={(v) => {
+              failRef.current = v;
+              setFailPrimary(v);
+            }}
             onAsk={(q) => void ask(q)}
             onAction={(c, ownerId, btnEl) => void handleAction(c, ownerId, btnEl)}
             onShowTrace={(trace) => setModal({ kind: 'trace', trace })}
